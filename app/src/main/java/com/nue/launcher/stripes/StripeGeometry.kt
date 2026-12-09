@@ -18,6 +18,8 @@ data class StripeBand(
     val width: Float,
     val alpha: Float,
     val labelAnchor: Vertex,
+    val sStart: Float = 0f,
+    val sEnd: Float = 0f,
 )
 
 data class StripeGeometry(
@@ -78,7 +80,6 @@ fun selectionForFingerPosition(
 fun computeStripeGeometry(
     selection: Float,
     openAmount: Float,
-    cornerFill: Float = 0f,
     canvasWidth: Float,
     canvasHeight: Float,
     config: StripeConfig = StripeConfig(),
@@ -117,7 +118,6 @@ fun computeStripeGeometry(
     val sumRaw = rawWidths.sum().coerceAtLeast(1e-4f)
 
     val totalSpan = min(canvasWidth, regionHeight) * config.spanFraction
-    val cornerFactor = cornerFill.coerceIn(0f, 1f)
 
     val theta = config.diagonalAngleDegrees * (PI.toFloat() / 180f)
     // Unit normal pointing top-left -> bottom-right perpendicular to the diagonal direction (cos theta, -sin theta).
@@ -131,19 +131,12 @@ fun computeStripeGeometry(
         Vertex(0f, canvasHeight),
     )
 
-    val bottomRightCornerDist = (canvasWidth - anchor.x) * nx + (canvasHeight - anchor.y) * ny
-
     var cursor = -totalSpan * 0.5f
     val stripes = ArrayList<StripeBand>(count)
     for (i in 0 until count) {
         val bandWidth = totalSpan * (rawWidths[i] / sumRaw)
         val sStart = cursor
-        val sEnd = if (i == count - 1) {
-            val extendedEnd = maxOf(cursor + bandWidth, bottomRightCornerDist + 1f)
-            lerp(cursor + bandWidth, extendedEnd, cornerFactor)
-        } else {
-            cursor + bandWidth
-        }
+        val sEnd = cursor + bandWidth
         cursor += bandWidth
 
         val clipped = clipPolygonToBand(
@@ -162,6 +155,8 @@ fun computeStripeGeometry(
                 width = bandWidth,
                 alpha = alpha,
                 labelAnchor = labelAnchor,
+                sStart = sStart,
+                sEnd = sEnd,
             ),
         )
     }

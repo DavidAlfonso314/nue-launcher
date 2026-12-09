@@ -38,14 +38,13 @@ val DefaultStripeVisuals: List<StripeVisualSpec> = listOf(
 fun StripeOverlay(
     selection: Float,
     openAmount: Float,
-    cornerFill: Float,
     isOpen: Boolean,
     config: StripeConfig,
     modifier: Modifier = Modifier,
     activeApps: List<AppInfo> = emptyList(),
     iconBitmaps: Map<String, ImageBitmap> = emptyMap(),
     iconAlpha: Float = 0f,
-    trayScrollPx: Float = 0f,
+    bottomInsetPx: Float = 0f,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val activeIndex = activeStripeIndexForSelection(selection, config.stripeCount)
@@ -54,7 +53,6 @@ fun StripeOverlay(
         val geometry = computeStripeGeometry(
             selection = selection,
             openAmount = openAmount,
-            cornerFill = cornerFill,
             canvasWidth = size.width,
             canvasHeight = size.height,
             config = config,
@@ -85,10 +83,11 @@ fun StripeOverlay(
             if (activeBand.alpha > 0f && activeBand.vertices.size >= 3) {
                 val spec = DefaultStripeVisuals[activeIndex % DefaultStripeVisuals.size]
                 if (iconAlpha > 0f && activeApps.isNotEmpty()) {
+                    val iconSize = globalIconSize(size.width, size.height, config)
                     val slots = if (activeIndex < config.stripeCount - 1) {
-                        computeFolderIconSlots(activeBand, activeApps.size, config)
+                        computeFolderIconSlots(activeBand, activeApps.size, iconSize, geometry.anchor, config)
                     } else {
-                        computeTrayGridSlots(activeBand, activeApps.size, size.width, size.height, trayScrollPx).slots
+                        computeWhite123Slots(activeBand, activeApps.size, iconSize, size.width, size.height, bottomInsetPx)
                     }
                     val clip = Path().apply {
                         val first = activeBand.vertices.first()

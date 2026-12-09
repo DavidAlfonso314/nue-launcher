@@ -25,7 +25,7 @@ class StripeGeometryTest {
 
     @Test
     fun `at openAmount 0 all alphas are 1, all widths equal, and none is widest`() {
-        val geometry = computeStripeGeometry(0f, 0f, 0f, width, height, config)
+        val geometry = computeStripeGeometry(0f, 0f, width, height, config)
         assertEquals(config.stripeCount, geometry.stripes.size)
         val firstWidth = geometry.stripes.first().width
         for (stripe in geometry.stripes) {
@@ -37,7 +37,7 @@ class StripeGeometryTest {
     @Test
     fun `at openAmount 1 integer selections 0 to 4 exactly one stripe is widest`() {
         for (s in 0 until config.stripeCount) {
-            val geometry = computeStripeGeometry(s.toFloat(), 1f, 0f, width, height, config)
+            val geometry = computeStripeGeometry(s.toFloat(), 1f, width, height, config)
             val maxWidth = geometry.stripes.maxOf { it.width }
             val widestCount = geometry.stripes.count { abs(it.width - maxWidth) < 1e-3f }
             assertEquals("Expected exactly one widest stripe at selection=$s", 1, widestCount)
@@ -46,11 +46,11 @@ class StripeGeometryTest {
 
     @Test
     fun `red top edge and white bottom edge are fixed across selection and openAmount`() {
-        val base = normalOffsets(computeStripeGeometry(0f, 0f, 0f, width, height, config))
+        val base = normalOffsets(computeStripeGeometry(0f, 0f, width, height, config))
         for (openAmount in listOf(0f, 0.25f, 0.5f, 1f)) {
             for (step in 0..80) {
                 val sel = step * 0.05f
-                val geom = computeStripeGeometry(sel, openAmount, 0f, width, height, config)
+                val geom = computeStripeGeometry(sel, openAmount, width, height, config)
                 val (redTop, whiteBottom) = normalOffsets(geom)
                 assertEquals(base.first, redTop, 0.01f)
                 assertEquals(base.second, whiteBottom, 0.01f)
@@ -68,7 +68,7 @@ class StripeGeometryTest {
             var prevDirs: List<Int>? = null
             for (step in 0..20) {
                 val openAmount = step * 0.05f
-                val geom = computeStripeGeometry(k.toFloat(), openAmount, 0f, width, height, config)
+                val geom = computeStripeGeometry(k.toFloat(), openAmount, width, height, config)
                 val edges = geom.stripes.map { band ->
                     band.vertices.minOf { (it.x - geom.anchor.x) * nx + (it.y - geom.anchor.y) * ny }
                 }
@@ -99,7 +99,7 @@ class StripeGeometryTest {
     fun `all widths positive across selection 0 to 4 at openAmount 1`() {
         for (step in 0..80) {
             val sel = step * 0.05f
-            val geom = computeStripeGeometry(sel, 1f, 0f, width, height, config)
+            val geom = computeStripeGeometry(sel, 1f, width, height, config)
             for (stripe in geom.stripes) {
                 assertTrue("Width must be positive at sel=$sel", stripe.width > 0f)
             }
@@ -152,18 +152,8 @@ class StripeGeometryTest {
     }
 
     @Test
-    fun `white polygon excludes bottom-right corner when cornerFill is 0 and includes it when 1`() {
-        for (s in listOf(3f, 3.5f, 4f)) {
-            val geom = computeStripeGeometry(s, 1f, 0f, width, height, config)
-            assertTrue(!isPointInPolygon(width, height, geom.stripes.last().vertices))
-        }
-        val openWhite = computeStripeGeometry(4f, 1f, 1f, width, height, config)
-        assertTrue(isPointInPolygon(width, height, openWhite.stripes.last().vertices))
-    }
-
-    @Test
     fun `tap hit-test finds stripe above bottom-third line`() {
-        val geometry = computeStripeGeometry(0f, 0f, 0f, width, height, config)
+        val geometry = computeStripeGeometry(0f, 0f, width, height, config)
         val orangeTopVertex = geometry.stripes[1].vertices.minByOrNull { it.y }!!
         val testX = orangeTopVertex.x
         val testY = orangeTopVertex.y + 10f
@@ -172,13 +162,20 @@ class StripeGeometryTest {
     }
 
     @Test
-    fun `folder icon slots stay inside stripe polygon for stripes 0 to 3`() {
+    fun `folder icon slots are centered within 2px of stripe centerline for stripes 0 to 3`() {
+        val theta = config.diagonalAngleDegrees * (PI.toFloat() / 180f)
+        val nx = sin(theta)
+        val ny = cos(theta)
+        val iconSize = globalIconSize(width, height, config)
         for (idx in 0..3) {
-            val geom = computeStripeGeometry(idx.toFloat(), 1f, 0f, width, height, config)
+            val geom = computeStripeGeometry(idx.toFloat(), 1f, width, height, config)
             val band = geom.stripes[idx]
-            val slots = computeFolderIconSlots(band, 4, config)
+            val expectedMid = (band.sStart + band.sEnd) * 0.5f
+            val slots = computeFolderIconSlots(band, 4, iconSize, geom.anchor, config)
             assertEquals(4, slots.size)
             for (slot in slots) {
+                val normalOffset = (slot.center.x - geom.anchor.x) * nx + (slot.center.y - geom.anchor.y) * ny
+                assertEquals("Slot ${slot.index} off-center in stripe $idx", expectedMid, normalOffset, 2f)
                 assertTrue(
                     "Slot ${slot.index} outside stripe $idx at (${slot.center.x}, ${slot.center.y})",
                     isPointInPolygon(slot.center.x, slot.center.y, band.vertices),
@@ -188,14 +185,17 @@ class StripeGeometryTest {
     }
 
     @Test
-    fun `tray grid slots stay inside white corner polygon`() {
-        val geom = computeStripeGeometry(4f, 1f, 1f, width, height, config)
+    fun `white 1-2-3 slots stay inside white polygon and above bottom inset`() {
+        val geom = computeStripeGeometry(4f, 1f, width, height, config)
         val whiteBand = geom.stripes[4]
-        val layout = computeTrayGridSlots(whiteBand, 16, width, height)
-        assertTrue(layout.slots.isNotEmpty())
-        for (slot in layout.slots) {
+        val iconSize = globalIconSize(width, height, config)
+        val bottomInsetPx = 72f
+        val slots = computeWhite123Slots(whiteBand, 6, iconSize, width, height, bottomInsetPx)
+        assertEquals(6, slots.size)
+        for (slot in slots) {
+            assertTrue("White slot ${slot.index} below inset", slot.center.y + iconSize * 0.5f <= height - bottomInsetPx)
             assertTrue(
-                "Tray slot ${slot.index} outside white polygon at (${slot.center.x}, ${slot.center.y})",
+                "White slot ${slot.index} outside white polygon at (${slot.center.x}, ${slot.center.y})",
                 isPointInPolygon(slot.center.x, slot.center.y, whiteBand.vertices),
             )
         }
