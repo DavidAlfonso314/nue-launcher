@@ -39,6 +39,7 @@ import com.nue.launcher.stripes.DEBUG_OVERLAY
 import com.nue.launcher.stripes.StripeConfig
 import com.nue.launcher.stripes.StripeOverlay
 import com.nue.launcher.stripes.activeStripeIndexForProgress
+import com.nue.launcher.stripes.progressForFingerPosition
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -127,17 +128,14 @@ fun LauncherScreen(
                     val bottomRegionTop = h * (1f - config.bottomRegionFraction)
                     if (down.position.y < bottomRegionTop) return@awaitEachGesture
 
-                    val fullTravelPx = (h * config.bottomRegionFraction * config.swipeTravelFraction)
-                        .coerceAtLeast(1f)
-                    val progressPerPx = config.stripeCount.toFloat() / fullTravelPx
-
                     val velocityTracker = VelocityTracker()
                     velocityTracker.addPosition(down.uptimeMillis, down.position)
 
                     var started = false
                     var accumulatedDx = 0f
                     var accumulatedDy = 0f
-                    var totalDragY = 0f
+                    var lastX = down.position.x
+                    var lastY = down.position.y
                     val startProgress = progressAnimatable.value
 
                     while (true) {
@@ -149,6 +147,8 @@ fun LauncherScreen(
                         val delta = change.positionChange()
                         accumulatedDx += delta.x
                         accumulatedDy += delta.y
+                        lastX = change.position.x
+                        lastY = change.position.y
 
                         if (!started) {
                             if (abs(accumulatedDy) >= minDragSlopPx && abs(accumulatedDy) > abs(accumulatedDx)) {
@@ -156,35 +156,42 @@ fun LauncherScreen(
                                 snapJob?.cancel()
                                 gestureState = GestureState.Dragging
                                 change.consume()
-                                totalDragY = accumulatedDy
-                                val next = (startProgress + totalDragY * progressPerPx)
-                                    .coerceIn(0f, config.stripeCount.toFloat())
-                                scope.launch { progressAnimatable.snapTo(next) }
+                                val target = progressForFingerPosition(lastX, lastY, w, h, config)
+                                if (startProgress == 0f) {
+                                    snapJob = scope.launch {
+                                        progressAnimatable.animateTo(
+                                            targetValue = target,
+                                            animationSpec = tween(
+                                                durationMillis = config.touchJumpDurationMs,
+                                                easing = FastOutSlowInEasing,
+                                            ),
+                                        )
+                                    }
+                                } else {
+                                    scope.launch { progressAnimatable.snapTo(target) }
+                                }
                             }
                         } else {
                             change.consume()
-                            totalDragY += delta.y
-                            val next = (progressAnimatable.value + delta.y * progressPerPx)
-                                .coerceIn(0f, config.stripeCount.toFloat())
-                            scope.launch { progressAnimatable.snapTo(next) }
+                            val target = progressForFingerPosition(lastX, lastY, w, h, config)
+                            if (snapJob?.isActive != true) {
+                                scope.launch { progressAnimatable.snapTo(target) }
+                            }
                         }
                     }
 
                     if (started) {
                         val velocityY = velocityTracker.calculateVelocity().y
-                        val currentProgress = progressAnimatable.value
+                        val totalDragY = lastY - down.position.y
                         val targetProgress = when {
                             totalDragY <= -swipeUpThresholdPx || velocityY <= -flingVelocityThresholdPx -> 0f
-                            velocityY >= flingVelocityThresholdPx -> {
-                                val nextFromStart = (floor(startProgress) + 1f)
-                                    .coerceIn(1f, config.stripeCount.toFloat())
-                                maxOf(nextFromStart, currentProgress.roundToInt().toFloat())
-                                    .coerceIn(1f, config.stripeCount.toFloat())
-                            }
-                            else -> currentProgress.roundToInt().toFloat()
-                                .coerceIn(0f, config.stripeCount.toFloat())
+                            else -> progressForFingerPosition(lastX, lastY, w, h, config)
+                                .roundToInt()
+                                .toFloat()
+                                .coerceIn(1f, config.stripeCount.toFloat())
                         }
 
+                        snapJob?.cancel()
                         gestureState = GestureState.Snapping
                         snapJob = scope.launch {
                             progressAnimatable.animateTo(

@@ -32,6 +32,36 @@ fun activeStripeIndexForProgress(progress: Float, stripeCount: Int = 5): Int {
     return floor(clamped - 1f).toInt().coerceIn(0, stripeCount - 1)
 }
 
+fun progressForFingerPosition(
+    fingerX: Float,
+    fingerY: Float,
+    canvasWidth: Float,
+    canvasHeight: Float,
+    config: StripeConfig = StripeConfig(),
+): Float {
+    val count = config.stripeCount.coerceAtLeast(1)
+    if (count == 1 || canvasWidth <= 0f || canvasHeight <= 0f) return 1f
+
+    val regionHeight = canvasHeight * config.bottomRegionFraction
+    val bottomRegionTop = canvasHeight - regionHeight
+    val anchorX = canvasWidth * 0.5f
+    val anchorY = bottomRegionTop + regionHeight * 0.5f
+
+    val totalSpan = min(canvasWidth, regionHeight) * config.spanFraction
+    val bandWidth = totalSpan / count
+    val firstCenter = -totalSpan * 0.5f + bandWidth * 0.5f
+    val lastCenter = totalSpan * 0.5f - bandWidth * 0.5f
+    val centerSpan = (lastCenter - firstCenter).coerceAtLeast(1e-4f)
+
+    val theta = config.diagonalAngleDegrees * (PI.toFloat() / 180f)
+    val nx = sin(theta)
+    val ny = cos(theta)
+    val projected = (fingerX - anchorX) * nx + (fingerY - anchorY) * ny
+
+    val t = (projected - firstCenter) / centerSpan
+    return (1f + t * (count - 1)).coerceIn(1f, count.toFloat())
+}
+
 fun computeStripeGeometry(
     progress: Float,
     canvasWidth: Float,
