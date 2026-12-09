@@ -170,4 +170,34 @@ class StripeGeometryTest {
         assertTrue(testY < geometry.bottomRegionTop)
         assertEquals(1, stripeIndexAtPoint(testX, testY, geometry))
     }
+
+    @Test
+    fun `folder icon slots stay inside stripe polygon for stripes 0 to 3`() {
+        for (idx in 0..3) {
+            val geom = computeStripeGeometry(idx.toFloat(), 1f, 0f, width, height, config)
+            val band = geom.stripes[idx]
+            val slots = computeFolderIconSlots(band, 4, config)
+            assertEquals(4, slots.size)
+            for (slot in slots) {
+                assertTrue(
+                    "Slot ${slot.index} outside stripe $idx at (${slot.center.x}, ${slot.center.y})",
+                    isPointInPolygon(slot.center.x, slot.center.y, band.vertices),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `tray grid slots stay inside white corner polygon`() {
+        val geom = computeStripeGeometry(4f, 1f, 1f, width, height, config)
+        val whiteBand = geom.stripes[4]
+        val layout = computeTrayGridSlots(whiteBand, 16, width, height)
+        assertTrue(layout.slots.isNotEmpty())
+        for (slot in layout.slots) {
+            assertTrue(
+                "Tray slot ${slot.index} outside white polygon at (${slot.center.x}, ${slot.center.y})",
+                isPointInPolygon(slot.center.x, slot.center.y, whiteBand.vertices),
+            )
+        }
+    }
 }

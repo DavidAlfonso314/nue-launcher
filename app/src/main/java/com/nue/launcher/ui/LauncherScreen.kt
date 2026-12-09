@@ -26,6 +26,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -37,10 +40,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nue.launcher.stripes.DEBUG_OVERLAY
+import com.nue.launcher.stripes.DefaultFolderAssignments
 import com.nue.launcher.stripes.StripeConfig
 import com.nue.launcher.stripes.StripeOverlay
 import com.nue.launcher.stripes.activeStripeIndexForSelection
+import com.nue.launcher.stripes.computeFolderIconSlots
 import com.nue.launcher.stripes.computeStripeGeometry
+import com.nue.launcher.stripes.computeTrayGridSlots
 import com.nue.launcher.stripes.selectionForFingerPosition
 import com.nue.launcher.stripes.stripeIndexAtPoint
 import kotlinx.coroutines.Job
@@ -71,9 +77,18 @@ fun LauncherScreen(
     val selectionAnimatable = remember { Animatable(0f) }
     val openAmountAnimatable = remember { Animatable(0f) }
     val cornerFillAnimatable = remember { Animatable(0f) }
+    val iconAlphaAnimatable = remember { Animatable(0f) }
     var gestureState by remember { mutableStateOf(GestureState.Closed) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var lastReleaseText by remember { mutableStateOf("none") }
+    var trayScrollPx by remember { mutableStateOf(0f) }
+
+    val appsByPkg = remember(apps) { apps.associateBy { it.packageName } }
+    val iconBitmaps = remember(apps) {
+        apps.associate { app ->
+            app.packageName to app.icon.toBitmap(width = 128, height = 128).asImageBitmap()
+        }
+    }
 
     val scope = rememberCoroutineScope()
     var snapJob by remember { mutableStateOf<Job?>(null) }
@@ -108,6 +123,26 @@ fun LauncherScreen(
             targetValue = if (isWhiteSettledOpen) 1f else 0f,
             animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         )
+    }
+
+    val activeApps = remember(apps, appsByPkg, currentActiveIndex, config.stripeCount) {
+        if (currentActiveIndex == config.stripeCount - 1) {
+            apps
+        } else {
+            DefaultFolderAssignments[currentActiveIndex].orEmpty().mapNotNull { appsByPkg[it] }
+        }
+    }
+
+    val shouldShowIcons = gestureState == GestureState.Open &&
+        openAmountAnimatable.value >= 1f - 1e-3f &&
+        (currentActiveIndex < config.stripeCount - 1 || cornerFillAnimatable.value >= 1f - 1e-3f)
+    LaunchedEffect(shouldShowIcons, currentActiveIndex) {
+        if (shouldShowIcons) {
+            if (currentActiveIndex != config.stripeCount - 1) trayScrollPx = 0f
+            iconAlphaAnimatable.animateTo(1f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
+        } else {
+            iconAlphaAnimatable.snapTo(0f)
+        }
     }
 
     // A launcher must never finish itself on Back.
@@ -151,10 +186,21 @@ fun LauncherScreen(
 
                     val bottomRegionTop = h * (1f - config.bottomRegionFraction)
                     val inBottomRegion = down.position.y >= bottomRegionTop
+                    val trayOpen = gestureState == GestureState.Open &&
+                        activeStripeIndexForSelection(selectionAnimatable.value, config.stripeCount) == config.stripeCount - 1 &&
+                        cornerFillAnimatable.value >= 1f - 1e-3f
+                    val trayLayoutForDown = if (trayOpen) {
+                        val g = computeStripeGeometry(selectionAnimatable.value, openAmountAnimatable.value, cornerFillAnimatable.value, w, h, config)
+                        computeTrayGridSlots(g.stripes.last(), activeApps.size, w, h, trayScrollPx)
+                    } else null
+                    val inTrayBounds = trayLayoutForDown != null &&
+                        down.position.x in trayLayoutForDown.boundsLeft..trayLayoutForDown.boundsRight &&
+                        down.position.y in trayLayoutForDown.boundsTop..trayLayoutForDown.boundsBottom
 
                     val samples = mutableListOf(down.uptimeMillis to down.position.y)
 
                     var started = false
+                    var scrollingTray = false
                     var accumulatedDx = 0f
                     var accumulatedDy = 0f
                     var maxDistance = 0f
@@ -187,8 +233,12 @@ fun LauncherScreen(
                         lastX = change.position.x
                         lastY = change.position.y
 
-                        if (!started) {
-                            if (inBottomRegion && abs(accumulatedDy) >= minDragSlopPx && abs(accumulatedDy) > abs(accumulatedDx)) {
+                        if (!started && !scrollingTray) {
+                            if (inTrayBounds && abs(accumulatedDy) >= minDragSlopPx && abs(accumulatedDy) > abs(accumulatedDx)) {
+                                scrollingTray = true
+                                change.consume()
+                                trayScrollPx = (trayScrollPx - delta.y).coerceIn(0f, trayLayoutForDown!!.maxScrollPx)
+                            } else if (inBottomRegion && abs(accumulatedDy) >= minDragSlopPx && abs(accumulatedDy) > abs(accumulatedDx)) {
                                 started = true
                                 snapJob?.cancel()
                                 openJob?.cancel()
@@ -215,7 +265,10 @@ fun LauncherScreen(
                                             ),
                                         )
                                     }
-                                } else {
+                                } else if (scrollingTray) {
+                            change.consume()
+                            trayScrollPx = (trayScrollPx - delta.y).coerceIn(0f, trayLayoutForDown!!.maxScrollPx)
+                        } else {
                                     snapJob = scope.launch {
                                         selectionAnimatable.animateTo(
                                             targetValue = target,
@@ -227,6 +280,9 @@ fun LauncherScreen(
                                     }
                                 }
                             }
+                        } else if (scrollingTray) {
+                            change.consume()
+                            trayScrollPx = (trayScrollPx - delta.y).coerceIn(0f, trayLayoutForDown!!.maxScrollPx)
                         } else {
                             change.consume()
                             val target = selectionForFingerPosition(
@@ -289,6 +345,7 @@ fun LauncherScreen(
                             }
                         }
                     } else if (
+                        !scrollingTray &&
                         maxDistance <= viewConfiguration.touchSlop &&
                         (lastTime - down.uptimeMillis) < viewConfiguration.longPressTimeoutMillis
                     ) {
@@ -300,6 +357,26 @@ fun LauncherScreen(
                             canvasHeight = h,
                             config = config,
                         )
+                        val openIdx = activeStripeIndexForSelection(selectionAnimatable.value, config.stripeCount)
+                        if (iconAlphaAnimatable.value > 0.5f && openIdx in geometry.stripes.indices && activeApps.isNotEmpty()) {
+                            val slots = if (openIdx < config.stripeCount - 1) {
+                                computeFolderIconSlots(geometry.stripes[openIdx], activeApps.size, config)
+                            } else {
+                                computeTrayGridSlots(geometry.stripes[openIdx], activeApps.size, w, h, trayScrollPx).slots
+                            }
+                            val hitSlot = slots.firstOrNull { slot ->
+                                val dx = down.position.x - slot.center.x
+                                val dy = down.position.y - slot.center.y
+                                (dx * dx + dy * dy) <= (slot.iconSize * 0.75f) * (slot.iconSize * 0.75f)
+                            }
+                            if (hitSlot != null) {
+                                val app = activeApps.getOrNull(hitSlot.index)
+                                if (app != null) {
+                                    viewModel.launchApp(app)
+                                    return@awaitEachGesture
+                                }
+                            }
+                        }
                         val hitIndex = stripeIndexAtPoint(down.position.x, down.position.y, geometry)
                         if (hitIndex != null) {
                             val currentOpen = activeStripeIndexForSelection(selectionAnimatable.value, config.stripeCount)
@@ -370,6 +447,10 @@ fun LauncherScreen(
                 cornerFill = cornerFillAnimatable.value,
                 isOpen = gestureState == GestureState.Open,
                 config = config,
+                activeApps = activeApps,
+                iconBitmaps = iconBitmaps,
+                iconAlpha = iconAlphaAnimatable.value,
+                trayScrollPx = trayScrollPx,
             )
 
             if (DEBUG_OVERLAY) {
@@ -377,16 +458,18 @@ fun LauncherScreen(
                 val openAmount = openAmountAnimatable.value
                 val cornerFill = cornerFillAnimatable.value
                 val activeIndex = activeStripeIndexForSelection(selection, config.stripeCount)
+                val visibleIcons = if (iconAlphaAnimatable.value > 0f) activeApps.size else 0
                 Text(
                     text = String.format(
                         Locale.US,
-                        "selection: %.2f\nopenAmount: %.2f\ncornerFill: %.2f\nactive: %d\nstate: %s\nrelease: %s",
+                        "selection: %.2f\nopenAmount: %.2f\ncornerFill: %.2f\nactive: %d\nstate: %s\nrelease: %s\nicons: %d",
                         selection,
                         openAmount,
                         cornerFill,
                         activeIndex,
                         gestureState.name,
                         lastReleaseText,
+                        visibleIcons,
                     ),
                     color = Color(0xCCFFFFFF),
                     fontSize = 12.sp,
