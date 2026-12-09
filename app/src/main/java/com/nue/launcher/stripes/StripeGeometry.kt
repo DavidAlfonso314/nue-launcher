@@ -1,9 +1,10 @@
 package com.nue.launcher.stripes
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 data class Vertex(
@@ -25,30 +26,30 @@ data class StripeGeometry(
     val bottomRegionTop: Float,
 )
 
-fun activeStripeIndexForProgress(progress: Float, stripeCount: Int = 5): Int {
-    val maxProgress = stripeCount.toFloat()
-    val clamped = progress.coerceIn(0f, maxProgress)
-    if (clamped <= 1f) return 0
-    return floor(clamped - 1f).toInt().coerceIn(0, stripeCount - 1)
-}
+fun activeStripeIndexForSelection(selection: Float, stripeCount: Int = 5): Int =
+    selection.roundToInt().coerceIn(0, (stripeCount - 1).coerceAtLeast(0))
 
-fun progressForFingerPosition(
+fun selectionForFingerPosition(
     fingerX: Float,
     fingerY: Float,
     canvasWidth: Float,
     canvasHeight: Float,
     config: StripeConfig = StripeConfig(),
+    density: Float = 1f,
+    currentActiveIndex: Int? = null,
 ): Float {
     val count = config.stripeCount.coerceAtLeast(1)
-    if (count == 1 || canvasWidth <= 0f || canvasHeight <= 0f) return 1f
+    if (count == 1 || canvasWidth <= 0f || canvasHeight <= 0f) return 0f
 
     val regionHeight = canvasHeight * config.bottomRegionFraction
     val bottomRegionTop = canvasHeight - regionHeight
     val anchorX = canvasWidth * 0.5f
     val anchorY = bottomRegionTop + regionHeight * 0.5f
 
-    val totalSpan = min(canvasWidth, regionHeight) * config.spanFraction
-    val bandWidth = totalSpan / count
+    val visualSpan = min(canvasWidth, regionHeight) * config.spanFraction
+    val minBandPx = config.minSelectionBandDp * density
+    val bandWidth = maxOf(visualSpan / count, minBandPx)
+    val totalSpan = bandWidth * count
     val firstCenter = -totalSpan * 0.5f + bandWidth * 0.5f
     val lastCenter = totalSpan * 0.5f - bandWidth * 0.5f
     val centerSpan = (lastCenter - firstCenter).coerceAtLeast(1e-4f)
@@ -59,17 +60,32 @@ fun progressForFingerPosition(
     val projected = (fingerX - anchorX) * nx + (fingerY - anchorY) * ny
 
     val t = (projected - firstCenter) / centerSpan
-    return (1f + t * (count - 1)).coerceIn(1f, count.toFloat())
+    val rawSelection = (t * (count - 1)).coerceIn(0f, (count - 1).toFloat())
+
+    if (currentActiveIndex == null) return rawSelection
+
+    val curr = currentActiveIndex.coerceIn(0, count - 1).toFloat()
+    val h = config.selectionHysteresis.coerceIn(0.5f, 0.99f)
+    return when {
+        rawSelection > curr && rawSelection < curr + h ->
+            rawSelection.coerceAtMost(curr + 0.49f)
+        rawSelection < curr && rawSelection > curr - h ->
+            rawSelection.coerceAtLeast(curr - 0.49f)
+        else -> rawSelection
+    }
 }
 
 fun computeStripeGeometry(
-    progress: Float,
+    selection: Float,
+    openAmount: Float,
+    cornerFill: Float = 0f,
     canvasWidth: Float,
     canvasHeight: Float,
     config: StripeConfig = StripeConfig(),
 ): StripeGeometry {
     val count = config.stripeCount.coerceAtLeast(1)
-    val clampedProgress = progress.coerceIn(0f, count.toFloat())
+    val clampedSelection = selection.coerceIn(0f, (count - 1).toFloat())
+    val clampedOpen = openAmount.coerceIn(0f, 1f)
     val regionHeight = canvasHeight * config.bottomRegionFraction
     val bottomRegionTop = canvasHeight - regionHeight
     val anchor = Vertex(
@@ -94,21 +110,14 @@ fun computeStripeGeometry(
     }
 
     val alpha = 1f
-
-    // Smoothly interpolate weights: at progress=0 all are 1f (equal); at 1..5 one stripe is widest.
-    val weights = FloatArray(count) { 1f }
-    if (clampedProgress <= 1f) {
-        weights[0] = lerp(1f, config.activeWidthRatio, clampedProgress)
-    } else if (count > 1) {
-        val activeFloat = (clampedProgress - 1f).coerceIn(0f, (count - 1).toFloat())
-        val lowerIdx = floor(activeFloat).toInt().coerceIn(0, count - 2)
-        val frac = (activeFloat - lowerIdx).coerceIn(0f, 1f)
-        weights[lowerIdx] = lerp(config.activeWidthRatio, 1f, frac)
-        weights[lowerIdx + 1] = lerp(1f, config.activeWidthRatio, frac)
+    val rawWidths = FloatArray(count) { i ->
+        val activation = clampedOpen * maxOf(0f, 1f - abs(clampedSelection - i))
+        1f + (config.activeWidthRatio - 1f) * activation
     }
+    val sumRaw = rawWidths.sum().coerceAtLeast(1e-4f)
 
-    val totalWeight = weights.sum()
     val totalSpan = min(canvasWidth, regionHeight) * config.spanFraction
+    val cornerFactor = cornerFill.coerceIn(0f, 1f)
 
     val theta = config.diagonalAngleDegrees * (PI.toFloat() / 180f)
     // Unit normal pointing top-left -> bottom-right perpendicular to the diagonal direction (cos theta, -sin theta).
@@ -127,10 +136,11 @@ fun computeStripeGeometry(
     var cursor = -totalSpan * 0.5f
     val stripes = ArrayList<StripeBand>(count)
     for (i in 0 until count) {
-        val bandWidth = totalSpan * (weights[i] / totalWeight)
+        val bandWidth = totalSpan * (rawWidths[i] / sumRaw)
         val sStart = cursor
         val sEnd = if (i == count - 1) {
-            maxOf(cursor + bandWidth, bottomRightCornerDist + 1f)
+            val extendedEnd = maxOf(cursor + bandWidth, bottomRightCornerDist + 1f)
+            lerp(cursor + bandWidth, extendedEnd, cornerFactor)
         } else {
             cursor + bandWidth
         }
@@ -231,4 +241,38 @@ private fun computeCentroid(vertices: List<Vertex>, fallback: Vertex): Vertex {
         sy += v.y
     }
     return Vertex(sx / vertices.size, sy / vertices.size)
+}
+
+fun isPointInPolygon(x: Float, y: Float, vertices: List<Vertex>): Boolean {
+    if (vertices.size < 3) return false
+    val eps = 1e-3f
+    var inside = false
+    var j = vertices.lastIndex
+    for (i in vertices.indices) {
+        val a = vertices[j]
+        val b = vertices[i]
+        // Check if (x, y) lies on segment a-b.
+        val cross = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
+        if (kotlin.math.abs(cross) <= eps) {
+            val minX = minOf(a.x, b.x) - eps
+            val maxX = maxOf(a.x, b.x) + eps
+            val minY = minOf(a.y, b.y) - eps
+            val maxY = maxOf(a.y, b.y) + eps
+            if (x in minX..maxX && y in minY..maxY) return true
+        }
+        val intersects = ((b.y > y) != (a.y > y)) &&
+            (x < (a.x - b.x) * (y - b.y) / (a.y - b.y) + b.x)
+        if (intersects) inside = !inside
+        j = i
+    }
+    return inside
+}
+
+fun stripeIndexAtPoint(x: Float, y: Float, geometry: StripeGeometry): Int? {
+    for (band in geometry.stripes) {
+        if (band.alpha > 0f && band.vertices.size >= 3 && isPointInPolygon(x, y, band.vertices)) {
+            return band.index
+        }
+    }
+    return null
 }

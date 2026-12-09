@@ -9,8 +9,10 @@ data class StripeConfig(
     val activeWidthRatio: Float = 2.6f,
     val snapDurationMs: Int = 250,
     val touchJumpDurationMs: Int = 100,
-    val swipeUpThresholdDp: Float = 48f,
+    val swipeUpThresholdDp: Float = 96f,
     val minDragSlopDp: Float = 8f,
     val flingVelocityThresholdDpPerSec: Float = 600f,
     val spanFraction: Float = 0.9f,
+    val minSelectionBandDp: Float = 72f,
+    val selectionHysteresis: Float = 0.6f,
 )

@@ -1,5 +1,6 @@
 package com.nue.launcher.ui
 
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -38,8 +39,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nue.launcher.stripes.DEBUG_OVERLAY
 import com.nue.launcher.stripes.StripeConfig
 import com.nue.launcher.stripes.StripeOverlay
-import com.nue.launcher.stripes.activeStripeIndexForProgress
-import com.nue.launcher.stripes.progressForFingerPosition
+import com.nue.launcher.stripes.activeStripeIndexForSelection
+import com.nue.launcher.stripes.computeStripeGeometry
+import com.nue.launcher.stripes.selectionForFingerPosition
+import com.nue.launcher.stripes.stripeIndexAtPoint
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -65,25 +68,46 @@ fun LauncherScreen(
     var showDebugList by rememberSaveable { mutableStateOf(false) }
 
     val config = remember { StripeConfig() }
-    val progressAnimatable = remember { Animatable(0f) }
+    val selectionAnimatable = remember { Animatable(0f) }
+    val openAmountAnimatable = remember { Animatable(0f) }
+    val cornerFillAnimatable = remember { Animatable(0f) }
     var gestureState by remember { mutableStateOf(GestureState.Closed) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var lastReleaseText by remember { mutableStateOf("none") }
 
     val scope = rememberCoroutineScope()
     var snapJob by remember { mutableStateOf<Job?>(null) }
+    var openJob by remember { mutableStateOf<Job?>(null) }
 
     val density = LocalDensity.current
     val minDragSlopPx = with(density) { config.minDragSlopDp.dp.toPx() }
     val swipeUpThresholdPx = with(density) { config.swipeUpThresholdDp.dp.toPx() }
-    val flingVelocityThresholdPx = with(density) { config.flingVelocityThresholdDpPerSec.dp.toPx() }
 
     LaunchedEffect(homePressCount) {
         if (homePressCount > 0) {
             showDebugList = false
             snapJob?.cancel()
-            progressAnimatable.snapTo(0f)
+            openJob?.cancel()
+            selectionAnimatable.snapTo(0f)
+            openAmountAnimatable.snapTo(0f)
+            cornerFillAnimatable.snapTo(0f)
             gestureState = GestureState.Closed
         }
+    }
+
+    val currentActiveIndex = activeStripeIndexForSelection(selectionAnimatable.value, config.stripeCount)
+    LaunchedEffect(currentActiveIndex) {
+        Log.d("NueSel", "active=$currentActiveIndex")
+    }
+
+    val isWhiteSettledOpen = gestureState == GestureState.Open &&
+        currentActiveIndex == config.stripeCount - 1 &&
+        openAmountAnimatable.value >= 1f - 1e-3f
+    LaunchedEffect(isWhiteSettledOpen) {
+        cornerFillAnimatable.animateTo(
+            targetValue = if (isWhiteSettledOpen) 1f else 0f,
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        )
     }
 
     // A launcher must never finish itself on Back.
@@ -126,24 +150,37 @@ fun LauncherScreen(
                     if (w <= 0f || h <= 0f) return@awaitEachGesture
 
                     val bottomRegionTop = h * (1f - config.bottomRegionFraction)
-                    if (down.position.y < bottomRegionTop) return@awaitEachGesture
+                    val inBottomRegion = down.position.y >= bottomRegionTop
 
-                    val velocityTracker = VelocityTracker()
-                    velocityTracker.addPosition(down.uptimeMillis, down.position)
+                    val samples = mutableListOf(down.uptimeMillis to down.position.y)
 
                     var started = false
                     var accumulatedDx = 0f
                     var accumulatedDy = 0f
+                    var maxDistance = 0f
                     var lastX = down.position.x
                     var lastY = down.position.y
-                    val startProgress = progressAnimatable.value
+                    var lastTime = down.uptimeMillis
+                    val startOpenAmount = openAmountAnimatable.value
+                    var dragActiveIndex: Int? = if (startOpenAmount > 0f) {
+                        activeStripeIndexForSelection(selectionAnimatable.value, config.stripeCount)
+                    } else {
+                        null
+                    }
 
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
+                        lastTime = change.uptimeMillis
+                        val dist = (change.position - down.position).getDistance()
+                        if (dist > maxDistance) maxDistance = dist
+                        if (!change.pressed) {
+                            lastY = change.position.y
+                            samples.add(lastTime to lastY)
+                            break
+                        }
 
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        samples.add(lastTime to change.position.y)
                         val delta = change.positionChange()
                         accumulatedDx += delta.x
                         accumulatedDy += delta.y
@@ -151,15 +188,36 @@ fun LauncherScreen(
                         lastY = change.position.y
 
                         if (!started) {
-                            if (abs(accumulatedDy) >= minDragSlopPx && abs(accumulatedDy) > abs(accumulatedDx)) {
+                            if (inBottomRegion && abs(accumulatedDy) >= minDragSlopPx && abs(accumulatedDy) > abs(accumulatedDx)) {
                                 started = true
                                 snapJob?.cancel()
+                                openJob?.cancel()
                                 gestureState = GestureState.Dragging
                                 change.consume()
-                                val target = progressForFingerPosition(lastX, lastY, w, h, config)
-                                if (startProgress == 0f) {
+                                val target = selectionForFingerPosition(
+                                    fingerX = lastX,
+                                    fingerY = lastY,
+                                    canvasWidth = w,
+                                    canvasHeight = h,
+                                    config = config,
+                                    density = density.density,
+                                    currentActiveIndex = dragActiveIndex,
+                                )
+                                dragActiveIndex = activeStripeIndexForSelection(target, config.stripeCount)
+                                if (startOpenAmount == 0f) {
+                                    scope.launch { selectionAnimatable.snapTo(target) }
+                                    openJob = scope.launch {
+                                        openAmountAnimatable.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = tween(
+                                                durationMillis = 120,
+                                                easing = FastOutSlowInEasing,
+                                            ),
+                                        )
+                                    }
+                                } else {
                                     snapJob = scope.launch {
-                                        progressAnimatable.animateTo(
+                                        selectionAnimatable.animateTo(
                                             targetValue = target,
                                             animationSpec = tween(
                                                 durationMillis = config.touchJumpDurationMs,
@@ -167,44 +225,129 @@ fun LauncherScreen(
                                             ),
                                         )
                                     }
-                                } else {
-                                    scope.launch { progressAnimatable.snapTo(target) }
                                 }
                             }
                         } else {
                             change.consume()
-                            val target = progressForFingerPosition(lastX, lastY, w, h, config)
+                            val target = selectionForFingerPosition(
+                                fingerX = lastX,
+                                fingerY = lastY,
+                                canvasWidth = w,
+                                canvasHeight = h,
+                                config = config,
+                                density = density.density,
+                                currentActiveIndex = dragActiveIndex,
+                            )
+                            dragActiveIndex = activeStripeIndexForSelection(target, config.stripeCount)
                             if (snapJob?.isActive != true) {
-                                scope.launch { progressAnimatable.snapTo(target) }
+                                scope.launch { selectionAnimatable.snapTo(target) }
                             }
                         }
                     }
 
                     if (started) {
-                        val velocityY = velocityTracker.calculateVelocity().y
-                        val totalDragY = lastY - down.position.y
-                        val targetProgress = when {
-                            totalDragY <= -swipeUpThresholdPx || velocityY <= -flingVelocityThresholdPx -> 0f
-                            else -> progressForFingerPosition(lastX, lastY, w, h, config)
+                        val netUpwardPx = down.position.y - lastY
+                        val cutoff = lastTime - 100L
+                        val refSample = samples.lastOrNull { it.first <= cutoff } ?: samples.first()
+                        val recentUpwardVelocity = lastTime > refSample.first && lastY < refSample.second
+                        val shouldClose = netUpwardPx > swipeUpThresholdPx && recentUpwardVelocity
+
+                        if (shouldClose) {
+                            val netUpDp = (netUpwardPx / density.density).roundToInt()
+                            lastReleaseText = "close (net up ${netUpDp}dp)"
+                            snapJob?.cancel()
+                            openJob?.cancel()
+                            gestureState = GestureState.Snapping
+                            openJob = scope.launch {
+                                openAmountAnimatable.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = tween(
+                                        durationMillis = config.snapDurationMs,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                )
+                                gestureState = GestureState.Closed
+                            }
+                        } else {
+                            val targetSelection = selectionAnimatable.value
                                 .roundToInt()
                                 .toFloat()
-                                .coerceIn(1f, config.stripeCount.toFloat())
+                                .coerceIn(0f, (config.stripeCount - 1).toFloat())
+                            val openActive = activeStripeIndexForSelection(targetSelection, config.stripeCount)
+                            lastReleaseText = "open $openActive"
+                            snapJob?.cancel()
+                            gestureState = GestureState.Snapping
+                            snapJob = scope.launch {
+                                selectionAnimatable.animateTo(
+                                    targetValue = targetSelection,
+                                    animationSpec = tween(
+                                        durationMillis = config.snapDurationMs,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                )
+                                gestureState = GestureState.Open
+                            }
                         }
-
-                        snapJob?.cancel()
-                        gestureState = GestureState.Snapping
-                        snapJob = scope.launch {
-                            progressAnimatable.animateTo(
-                                targetValue = targetProgress,
-                                animationSpec = tween(
-                                    durationMillis = config.snapDurationMs,
-                                    easing = FastOutSlowInEasing,
-                                ),
-                            )
-                            gestureState = if (targetProgress == 0f) {
-                                GestureState.Closed
-                            } else {
-                                GestureState.Open
+                    } else if (
+                        maxDistance <= viewConfiguration.touchSlop &&
+                        (lastTime - down.uptimeMillis) < viewConfiguration.longPressTimeoutMillis
+                    ) {
+                        val geometry = computeStripeGeometry(
+                            selection = selectionAnimatable.value,
+                            openAmount = openAmountAnimatable.value,
+                            cornerFill = cornerFillAnimatable.value,
+                            canvasWidth = w,
+                            canvasHeight = h,
+                            config = config,
+                        )
+                        val hitIndex = stripeIndexAtPoint(down.position.x, down.position.y, geometry)
+                        if (hitIndex != null) {
+                            val currentOpen = activeStripeIndexForSelection(selectionAnimatable.value, config.stripeCount)
+                            if (!(gestureState == GestureState.Open && currentOpen == hitIndex)) {
+                                val targetSelection = hitIndex.toFloat()
+                                lastReleaseText = "tap open $hitIndex"
+                                snapJob?.cancel()
+                                openJob?.cancel()
+                                gestureState = GestureState.Snapping
+                                if (openAmountAnimatable.value == 0f) {
+                                    openJob = scope.launch {
+                                        selectionAnimatable.snapTo(targetSelection)
+                                        openAmountAnimatable.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = tween(
+                                                durationMillis = 120,
+                                                easing = FastOutSlowInEasing,
+                                            ),
+                                        )
+                                        gestureState = GestureState.Open
+                                    }
+                                } else {
+                                    snapJob = scope.launch {
+                                        selectionAnimatable.animateTo(
+                                            targetValue = targetSelection,
+                                            animationSpec = tween(
+                                                durationMillis = config.snapDurationMs,
+                                                easing = FastOutSlowInEasing,
+                                            ),
+                                        )
+                                        gestureState = GestureState.Open
+                                    }
+                                }
+                            }
+                        } else if (gestureState == GestureState.Open) {
+                            lastReleaseText = "tap close"
+                            snapJob?.cancel()
+                            openJob?.cancel()
+                            gestureState = GestureState.Snapping
+                            openJob = scope.launch {
+                                openAmountAnimatable.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = tween(
+                                        durationMillis = config.snapDurationMs,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                )
+                                gestureState = GestureState.Closed
                             }
                         }
                     }
@@ -222,23 +365,28 @@ fun LauncherScreen(
             )
         } else {
             StripeOverlay(
-                progress = progressAnimatable.value,
+                selection = selectionAnimatable.value,
+                openAmount = openAmountAnimatable.value,
+                cornerFill = cornerFillAnimatable.value,
                 isOpen = gestureState == GestureState.Open,
                 config = config,
             )
 
             if (DEBUG_OVERLAY) {
-                val progress = progressAnimatable.value
-                val activeIndex = activeStripeIndexForProgress(progress, config.stripeCount)
+                val selection = selectionAnimatable.value
+                val openAmount = openAmountAnimatable.value
+                val cornerFill = cornerFillAnimatable.value
+                val activeIndex = activeStripeIndexForSelection(selection, config.stripeCount)
                 Text(
                     text = String.format(
                         Locale.US,
-                        "progress: %.2f\nactive: %d\nstate: %s\ncanvas: %dx%d px",
-                        progress,
+                        "selection: %.2f\nopenAmount: %.2f\ncornerFill: %.2f\nactive: %d\nstate: %s\nrelease: %s",
+                        selection,
+                        openAmount,
+                        cornerFill,
                         activeIndex,
                         gestureState.name,
-                        canvasSize.width,
-                        canvasSize.height,
+                        lastReleaseText,
                     ),
                     color = Color(0xCCFFFFFF),
                     fontSize = 12.sp,

@@ -29,17 +29,21 @@ val DefaultStripeVisuals: List<StripeVisualSpec> = listOf(
 
 @Composable
 fun StripeOverlay(
-    progress: Float,
+    selection: Float,
+    openAmount: Float,
+    cornerFill: Float,
     isOpen: Boolean,
     config: StripeConfig,
     modifier: Modifier = Modifier,
 ) {
     val textMeasurer = rememberTextMeasurer()
-    val activeIndex = activeStripeIndexForProgress(progress, config.stripeCount)
+    val activeIndex = activeStripeIndexForSelection(selection, config.stripeCount)
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val geometry = computeStripeGeometry(
-            progress = progress,
+            selection = selection,
+            openAmount = openAmount,
+            cornerFill = cornerFill,
             canvasWidth = size.width,
             canvasHeight = size.height,
             config = config,
