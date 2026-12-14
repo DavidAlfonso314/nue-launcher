@@ -1,3 +1,32 @@
 <resources>
     <string name="app_name">Nue Launcher</string>
+    <string name="status_bar_time" translatable="false">%s</string>
+    <string name="search_apps">Search apps</string>
+    <string name="no_apps_found">No apps found</string>
+    <string name="all_apps">All Apps</string>
+    <string name="settings">Settings</string>
+    <string name="brightness">Brightness</string>
+    <string name="quick_settings">Quick Settings</string>
+    <string name="wifi">Wi-Fi</string>
+    <string name="bluetooth">Bluetooth</string>
+    <string name="flashlight">Flashlight</string>
+    <string name="dnd">Do Not Disturb</string>
+    <string name="auto_rotate">Auto Rotate</string>
+    <string name="nfc">NFC</string>
+    <string name="location">Location</string>
+    <string name="dark_mode">Dark Mode</string>
+    <string name="stripe_count">Number of Stripes</string>
+    <string name="stripe_diagonal_angle">Diagonal Angle</string>
+    <string name="haptic_feedback">Haptic Feedback</string>
+    <string name="show_clock">Show Clock</string>
+    <string name="gesture_sensitivity">Gesture Sensitivity</string>
+    <string name="stripe_0">Communication</string>
+    <string name="stripe_1">Social</string>
+    <string name="stripe_2">Productivity</string>
+    <string name="stripe_3">Media</string>
+    <string name="stripe_4">Favorites</string>
+    <string name="recents">Recent Apps</string>
+    <string name="notifications">Notifications</string>
+    <string name="home">Home</string>
+    <string name="apps">Apps</string>
 </resources>

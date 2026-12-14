@@ -1,3 +1,15 @@
 <resources>
-    <color name="launcher_background">#2B2B2B</color>
+    <color name="launcher_background">#0A0A0A</color>
+    <color name="stripe_red">#E53935</color>
+    <color name="stripe_orange">#FB8C00</color>
+    <color name="stripe_green">#43A047</color>
+    <color name="stripe_blue">#1E88E5</color>
+    <color name="stripe_white">#F5F5F5</color>
+    <color name="status_bar_bg">#33000000</color>
+    <color name="quick_settings_bg">#CC1A1A1A</color>
+    <color name="app_drawer_bg">#20000000</color>
+    <color name="toggle_inactive">#55FFFFFF</color>
+    <color name="toggle_active">#40E53935</color>
+    <color name="divider">#1AFFFFFF</color>
+    <color name="settings_bg">#1A1A1A</color>
 </resources>
