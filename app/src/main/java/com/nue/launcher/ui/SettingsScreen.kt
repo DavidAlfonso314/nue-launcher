@@ -25,32 +25,43 @@ fun SettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     var qsWifi by remember { mutableStateOf(false) }
     var qsBt by remember { mutableStateOf(false) }
     var qsFlash by remember { mutableStateOf(false) }
+    var lockEnabled by remember { mutableStateOf(false) }
+    var particleEffect by remember { mutableStateOf(true) }
+    var animationSpeed by remember { mutableIntStateOf(5) }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Settings", color = Color.White) }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White) } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF1A1A1A)))
+        TopAppBar(title = { Text(\"Settings\", color = Color.White) }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = \"Back\", tint = Color.White) } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF1A1A1A)))
     }, containerColor = Color(0xFF0A0A0A)) { paddingValues ->
         Column(modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(paddingValues).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(text = "Appearance", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
+            Text(text = \"Appearance\", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
             SettingsCard {
-                SettingsRow(icon = Icons.Default.Menu, title = "Stripes", value = "$stripeCount") { stripeCount = if (stripeCount < 7) stripeCount + 1 else 5 }
+                SettingsRow(icon = Icons.Default.Menu, title = \"Stripes\", value = \"\") { stripeCount = if (stripeCount < 7) stripeCount + 1 else 5 }
                 Spacer(modifier = Modifier.height(4.dp)); Divider(color = Color.White.copy(alpha = 0.1f)); Spacer(modifier = Modifier.height(4.dp))
-                SettingsToggle(icon = Icons.Default.Schedule, title = "Clock", checked = showClock) { showClock = it }
+                SettingsToggle(icon = Icons.Default.Schedule, title = \"Clock\", checked = showClock) { showClock = it }
+                Spacer(modifier = Modifier.height(4.dp)); Divider(color = Color.White.copy(alpha = 0.1f)); Spacer(modifier = Modifier.height(4.dp))
+                SettingsToggle(icon = Icons.Default.BurstMode, title = \"Particles\", checked = particleEffect) { particleEffect = it }
+                Spacer(modifier = Modifier.height(4.dp)); Divider(color = Color.White.copy(alpha = 0.1f)); Spacer(modifier = Modifier.height(4.dp))
+                SettingsRow(icon = Icons.Default.Speed, title = \"Animations\", value = \"\") { animationSpeed = if (animationSpeed < 10) animationSpeed + 1 else 1 }
             }
-            Text(text = "Interaction", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
-            SettingsCard { SettingsToggle(icon = Icons.Default.Vibration, title = "Haptic Feedback", checked = hapticFeedback) { hapticFeedback = it } }
-            Text(text = "Quick Settings", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
+            Text(text = \"Security\", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
+            SettingsCard { SettingsToggle(icon = Icons.Default.Lock, title = \"Lock Screen\", checked = lockEnabled) { lockEnabled = it } }
+            Text(text = \"Interaction\", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
+            SettingsCard { SettingsToggle(icon = Icons.Default.Vibration, title = \"Haptic Feedback\", checked = hapticFeedback) { hapticFeedback = it } }
+            Text(text = \"Quick Settings\", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
             SettingsCard {
-                SettingsToggle(icon = Icons.Default.Wifi, title = "Wi-Fi", checked = qsWifi) { qsWifi = it }
+                SettingsToggle(icon = Icons.Default.Wifi, title = \"Wi-Fi\", checked = qsWifi) { qsWifi = it }
                 Spacer(modifier = Modifier.height(4.dp)); Divider(color = Color.White.copy(alpha = 0.1f)); Spacer(modifier = Modifier.height(4.dp))
-                SettingsToggle(icon = Icons.Default.Bluetooth, title = "Bluetooth", checked = qsBt) { qsBt = it }
+                SettingsToggle(icon = Icons.Default.Bluetooth, title = \"Bluetooth\", checked = qsBt) { qsBt = it }
                 Spacer(modifier = Modifier.height(4.dp)); Divider(color = Color.White.copy(alpha = 0.1f)); Spacer(modifier = Modifier.height(4.dp))
-                SettingsToggle(icon = Icons.Default.FlashlightOn, title = "Flashlight", checked = qsFlash) { qsFlash = it }
+                SettingsToggle(icon = Icons.Default.FlashlightOn, title = \"Flashlight\", checked = qsFlash) { qsFlash = it }
             }
-            Text(text = "About", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
+            Text(text = \"About\", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
             SettingsCard {
-                SettingsRow(icon = Icons.Default.Info, title = "Version", value = "2.0.0")
+                SettingsRow(icon = Icons.Default.Info, title = \"Version\", value = \"2.1.0\")
                 Spacer(modifier = Modifier.height(4.dp)); Divider(color = Color.White.copy(alpha = 0.1f)); Spacer(modifier = Modifier.height(4.dp))
-                SettingsRow(icon = Icons.Default.Code, title = "Built with", value = "Kotlin + Compose")
+                SettingsRow(icon = Icons.Default.Code, title = \"Built with\", value = \"Kotlin + Compose\")
+                Spacer(modifier = Modifier.height(4.dp)); Divider(color = Color.White.copy(alpha = 0.1f)); Spacer(modifier = Modifier.height(4.dp))
+                SettingsRow(icon = Icons.Default.Devices, title = \"Platform\", value = \"Android\")
             }
         }
     }
